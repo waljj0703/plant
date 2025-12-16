@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>植物病害识别系统</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial; margin: 40px; background: #f5f5f5; }
+        .container { max-width: 800px; margin: 0 auto; background: white; padding: 30px; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+        .upload-box { border: 3px dashed #007cba; padding: 60px 40px; text-align: center; margin: 20px 0; border-radius: 10px; background: #f8f9fa; cursor: pointer; }
+        .upload-box:hover { background: #e9ecef; }
+        .result { background: #f9f9f9; padding: 20px; border-radius: 10px; margin: 20px 0; border-left: 5px solid #007cba; }
+        .confidence-bar { background: #eee; height: 20px; border-radius: 10px; margin: 10px 0; }
+        .confidence-fill { background: #28a745; height: 100%; border-radius: 10px; transition: width 0.5s; }
+        button { padding: 12px 24px; background: #007cba; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; }
+        button:hover { background: #005a87; }
+        button:disabled { background: #6c757d; cursor: not-allowed; }
+        .loading { text-align: center; padding: 20px; display: none; }
+        .error { background: #f8d7da; color: #721c24; padding: 15px; border-radius: 5px; margin: 10px 0; display: none; }
+        .image-preview { text-align: center; margin: 20px 0; display: none; }
+        .image-preview img { max-width: 300px; max-height: 300px; border-radius: 10px; box-shadow: 0 0 10px rgba(0,0,0,0.2); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🌱 植物病害识别系统</h1>
+        <p>上传植物叶片图片，AI自动诊断病害类型</p>
+
+        <!-- 上传表单 -->
+        <form id="uploadForm" enctype="multipart/form-data">
+            <div class="upload-box" onclick="document.getElementById('fileInput').click()">
+                <h3>📁 点击选择图片或拖拽到此处</h3>
+                <p>支持格式: PNG, JPG, JPEG | 最大16MB</p>
+                <input type="file" id="fileInput" name="file" accept="image/*" style="display: none;" onchange="handleFileSelect(this.files)">
+            </div>
+
+            <!-- 图片预览 -->
+            <div class="image-preview" id="imagePreview">
+                <img id="previewImage" src="" alt="预览图片">
+                <div>
+                    <button type="button" onclick="clearImage()">重新选择</button>
+                </div>
+            </div>
+
+            <!-- 操作按钮 -->
+            <div style="text-align: center; margin: 20px 0;">
+                <button type="button" id="predictBtn" onclick="predictImage()" disabled>开始诊断</button>
+            </div>
+        </form>
+
+        <!-- 加载指示器 -->
+        <div class="loading" id="loading">
+            <div style="font-size: 48px; margin-bottom: 20px;">🔬</div>
+            <p>AI正在分析图片，请稍候...</p>
+        </div>
+
+        <!-- 错误提示 -->
+        <div class="error" id="errorMessage"></div>
+
+        <!-- 结果显示 -->
+        <div class="result" id="resultSection" style="display: none;">
+            <h3>📊 诊断结果</h3>
+            <div id="diagnosisResult"></div>
+        </div>
+    </div>
+
+    <script>
+        let currentFile = null;
+
+        function handleFileSelect(files) {
+            if (files.length === 0) return;
+
+            const file = files[0];
+
+            // 验证文件类型
+            if (!file.type.startsWith('image/')) {
+                showError('请选择图片文件！');
+                return;
+            }
+
+            // 验证文件大小 (16MB)
+            if (file.size > 16 * 1024 * 1024) {
+                showError('文件太大，请选择小于16MB的图片！');
+                return;
+            }
+
+            currentFile = file;
+
+            // 显示预览
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                document.getElementById('previewImage').src = e.target.result;
+                document.getElementById('imagePreview').style.display = 'block';
+                document.getElementById('predictBtn').disabled = false;
+                hideError();
+                hideResult();
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function clearImage() {
+            currentFile = null;
+            document.getElementById('fileInput').value = '';
+            document.getElementById('imagePreview').style.display = 'none';
+            document.getElementById('predictBtn').disabled = true;
+            hideResult();
+        }
+
+        async function predictImage() {
+            if (!currentFile) {
+                showError('请先选择图片！');
+                return;
+            }
+
+            // 显示加载
+            document.getElementById('loading').style.display = 'block';
+            document.getElementById('predictBtn').disabled = true;
+            hideError();
+            hideResult();
+
+            try {
+                const formData = new FormData();
+                formData.append('file', currentFile);
+
+                const response = await fetch('/predict', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    displayResults(data);
+                } else {
+                    showError('错误: ' + (data.error || '未知错误'));
+                }
+            } catch (error) {
+                showError('网络错误: ' + error.message);
+            } finally {
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('predictBtn').disabled = false;
+            }
+        }
+
+        function displayResults(data) {
+            const result = data.result;
+            const advice = data.advice;
+
+            const resultHTML = `
+                <div style="margin-bottom: 20px;">
+                    <h4 style="color: ${result.class_name.includes('healthy') ? '#28a745' : '#dc3545'}">
+                        ${result.class_name}
+                    </h4>
+                    <p>置信度: ${result.confidence}%</p>
+                    <div class="confidence-bar">
+                        <div class="confidence-fill" style="width: ${result.confidence}%"></div>
+                    </div>
+                </div>
+                <div>
+                    <h4>💡 防治建议</h4>
+                    <p><strong>${advice.title}</strong></p>
+                    <p>${advice.advice}</p>
+                    <ul style="margin-top: 10px; padding-left: 20px;">
+                        ${advice.measures.map(measure => `<li>${measure}</li>`).join('')}
+                    </ul>
+                </div>
+            `;
+
+            document.getElementById('diagnosisResult').innerHTML = resultHTML;
+            document.getElementById('resultSection').style.display = 'block';
+        }
+
+        function showError(message) {
+            document.getElementById('errorMessage').textContent = message;
+            document.getElementById('errorMessage').style.display = 'block';
+        }
+
+        function hideError() {
+            document.getElementById('errorMessage').style.display = 'none';
+        }
+
+        function hideResult() {
+            document.getElementById('resultSection').style.display = 'none';
+        }
+
+        // 拖拽功能
+        const uploadBox = document.querySelector('.upload-box');
+        uploadBox.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadBox.style.background = '#e9ecef';
+        });
+
+        uploadBox.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            uploadBox.style.background = '#f8f9fa';
+        });
+
+        uploadBox.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadBox.style.background = '#f8f9fa';
+            handleFileSelect(e.dataTransfer.files);
+        });
+
+    </script>
+</body>
+</html>
